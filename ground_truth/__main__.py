@@ -5,7 +5,6 @@ from pathlib import Path
 
 from . import capture, census, facilitators, hour, results
 from .returns import NotReady
-from .constants import X402_CONTRACTS_COMMIT, X402SCAN_COMMIT
 from .rpc import Rpc, RpcError
 
 
@@ -21,14 +20,39 @@ def main():
     h.add_argument("--no-scan", action="store_true", help="skip the block-by-block coverage scan")
     r = sub.add_parser("run", help="census of the complete x402scan buckets, reconciliation, rules W1-W5 and waterfall")
     r.add_argument("--buckets", required=True, help="out/reconcile/x402scan-buckets-*.json")
+    r.add_argument("--sha256", help="Trusted SHA-256 of the original bucket capture")
     r.add_argument("--db", default="out/settlements.sqlite")
     r.add_argument("--cache", default="out/cache")
     a = ap.parse_args()
     if a.cmd == "run":
-        rpc = Rpc(cache_dir=Path(a.cache))
+        from contextlib import closing
+        from scripts.published import preflight
+        from . import integrity
+        import tempfile
         try:
-            db = census.run(rpc, a.buckets, a.db, facilitators.load(), log=lambda m: print(m, flush=True))
-            w = results.write(db, rpc, Path(a.db).parent, X402SCAN_COMMIT, X402_CONTRACTS_COMMIT)
+            path = Path(a.db)
+            pin = preflight(Path(a.buckets))["candidate_sha256"]
+            if pin not in integrity.REVIEWED_CAPTURES:
+                raise ValueError("No independently reviewed capture matches this input")
+            if a.sha256 is not None and a.sha256 != pin:
+                raise ValueError("Missing or mismatched trusted --sha256 for the historical capture")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+                snapshot = Path(folder)/"capture.json"
+                snapshot.write_bytes(Path(a.buckets).read_bytes())
+                if integrity.digest(snapshot) != pin:
+                    raise ValueError("Capture changed")
+                rpc = Rpc(cache_dir=Path(a.cache)/pin/integrity.code_hash())
+                if int(rpc.call("eth_chainId", [], cache=False), 16) != 8453:
+                    raise ValueError("Expected Base mainnet")
+                registry = facilitators.load()
+                if not registry:
+                    raise ValueError("Empty facilitator registry")
+                with closing(census.run(rpc, snapshot, path, registry, log=lambda m: print(m, flush=True))) as db:
+                    w = integrity.publish(db, rpc, path, snapshot, pin)
+        except (ValueError, OSError) as exc:
+            print(f"Run unavailable: {exc}", file=sys.stderr)
+            sys.exit(2)
         except RpcError as e:
             print(e, file=sys.stderr)
             sys.exit(3)

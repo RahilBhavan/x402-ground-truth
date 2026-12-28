@@ -11,13 +11,14 @@ import json
 import shutil
 import sqlite3
 import sys
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .rules import BASE_GENESIS_TS
 
 ROOT = Path(__file__).resolve().parent.parent
-BUNDLE = Path("/home/rahil/.t3/projects/main/.agents/skills/rahil-design")
+BUNDLE = Path(os.environ.get("RAHIL_DESIGN", Path.home()/".codex/skills/rahil-design"))
 REPO = "https://github.com/RahilBhavan/x402-ground-truth/blob/main"
 BASESCAN = "https://basescan.org/tx/"
 FIGURE = "one-pair-light-landscape.png"  # from out/exhibit/, written by python3 -m ground_truth.figure
@@ -42,7 +43,7 @@ RULES = (  # (rule, one sentence with {thresholds}, function)
     ("W1", "Keeps one row per x402 payment: removes transfers with no x402 marker, non-payments, second hops and "
            "batch channel movements, and adds batch claims.", "ground_truth/settlements.py"),
     ("W2", "Removes a payment whose payer and payee are the same address.", "ground_truth/rules.py"),
-    ("W3", "Removes a payment when the payee sends at least {w3_pct}% of it back to the payer within 24 hours.",
+    ("W3", "Removes a payment when a single later transfer from the payee sends at least {w3_pct}% of it back to the payer within 24 hours.",
      "ground_truth/rules.py"),
     ("W4", "Removes payments to a payee with fewer than {w4_payments} payments or fewer than {w4_payers} distinct payers in the window.",
      "ground_truth/rules.py"),
@@ -111,13 +112,21 @@ def table(head, rows, numeric=(), classes=()):
 def page(title, active, run_line, main):
     nav = "".join(f'<a href="{href}"{" aria-current=page" if href == active else ""}>{name}</a>'
                   for href, name in (("index.html", "Answer"), ("rules.html", "Rules"), ("method.html", "Method and data")))
-    version = (BUNDLE / "VERSION").read_text().strip()
+    version = "Local renderer" if (BUNDLE/"scripts/render_markup.py").exists() else "Portable HTML preview"
     body = (f'<a class="skip" href="#main">Skip to content</a><div class="page site">'
             f'<header class="site-header"><a class="brand" href="index.html">x402 ground truth</a>'
             f'<nav class="nav" aria-label="Pages">{nav}</nav></header>'
             f'<main id="main"><p class="run">{run_line}</p>{main}</main>'
-            f'<footer class="footer">Rahil Bhavan · rahil-design {esc(version)} · Design review pending · '
+            f'<footer class="footer">Rahil Bhavan · {esc(version)} · Design review pending · '
             f'Public onchain data only</footer></div>')
+    if not (BUNDLE/"scripts/render_markup.py").exists():
+        return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
+                '<meta name="viewport" content="width=device-width,initial-scale=1">'
+                f'<title>{esc(title)} · x402 ground truth</title><style>{CSS}'
+                'body{font-size:18px;line-height:1.5;margin:5%}'
+                'img{max-width:100%;height:auto}a{color:inherit;margin-right:1em}'
+                'table,pre{display:block;overflow:auto}li{overflow-wrap:anywhere}</style>'
+                f'</head><body>{body}</body></html>')
     sys.path.insert(0, str(BUNDLE / "scripts"))
     from render_markup import document
     return document(f"{title} · x402 ground truth", body, extra_css=CSS)
@@ -134,7 +143,7 @@ def steps_table(w):
         change = (f"−{usd(s['removed_atomic'])}" if s["removed_count"] else
                   f"+{usd(s['added_atomic'])}" if s["added_count"] else "")
         count = (f"−{s['removed_count']:,}" if s["removed_count"] else f"+{s['added_count']:,}" if s["added_count"] else "")
-        rows.append([esc(s["rule"]), esc(s["label"]), count, change, f"{s['remaining_count']:,}",
+        rows.append([esc(s["rule"]), esc({"W4":"seller activity threshold", "W5":"repeated equal payments"}.get(s["rule"],s["label"])), count, change, f"{s['remaining_count']:,}",
                      usd(s["remaining_atomic"])])
         classes.append("")
     rows.append(["", "<strong>Kept</strong>", "", "", f"{w['kept']['count']:,}", usd(w["kept"]["atomic"])])
@@ -159,7 +168,7 @@ def index(w, run_date, figure_meta, captured):
                   "this run"],
                  ["x402scan, its 47 buckets", f"{start} to {end} UTC", "Base",
                   f"${rec['x402scan_usdc']:,.2f} across {rec['x402scan_transfers']:,} rows (W0 ratio "
-                  f"{rec['ratio_usdc']:.4f})", captured, "yes: same buckets", "O2"]]
+                  f"{rec['ratio_usdc']:.4f})", esc(captured), "yes: same buckets", "O2"]]
     published += [[esc(c) for c in row] for row in PUBLISHED]
     main = (f'<section class="answer"><div><h1>{esc(headline(w))}</h1></div></section>{figure}'
             f'<dl class="keys">{keyrow}</dl>'
@@ -182,7 +191,7 @@ def alt(w, meta):
     w1, kept, pair = w["w1_payments_check"]["atomic"], w["kept"]["atomic"], meta["pair_atomic"]
     return (f"Bar chart of {usd(w1)} in x402 USDC on Base after W1, as shares. One payer-payee pair, "
             f"{meta['pair_count']:,} payments that W4 removes: {usd(pair)}, {100 * pair / w1:.0f}%. Kept by all rules: "
-            f"{usd(kept)}, {100 * kept / w1:.0f}%. Removed by the other rules: {usd(w1 - pair - kept)}.")
+            f"{usd(kept)}, {100 * kept / w1:.0f}%. Other exclusions: {usd(w1 - pair - kept)}.")
 
 
 def rules_page(w, run_date, schemes, examples, sensitivity):
@@ -193,7 +202,7 @@ def rules_page(w, run_date, schemes, examples, sensitivity):
     sections = []
     for rule, sentence, path in RULES:
         steps = by_rule.get(rule, [])
-        rows = [[esc(s["label"]), f"{s['removed_count']:,}" if s["removed_count"] else f"+{s['added_count']:,}",
+        rows = [[esc({"W4":"seller activity threshold", "W5":"repeated equal payments"}.get(s["rule"],s["label"])), f"{s['removed_count']:,}" if s["removed_count"] else f"+{s['added_count']:,}",
                  f"−{usd(s['removed_atomic'])}" if s["removed_count"] else f"+{usd(s['added_atomic'])}",
                  f"{s['dust_removed_count']:,}"] for s in steps]
         moved = table(["Step", "Payments", "USDC", "Of which dust (under 1 cent)"], rows, numeric=(1, 2, 3)) if rows else ""
@@ -205,7 +214,13 @@ def rules_page(w, run_date, schemes, examples, sensitivity):
         ex = examples.get(rule, [])
         hashes = "".join(f'<li><a href="{BASESCAN}{esc(e["tx"])}">{esc(e["tx"])}</a> · block {int(e["block"]):,} · '
                          f'{usd(int(e["atomic"]))}</li>' for e in ex)
-        note = f"<p>{esc(W2_NOTE)}</p>" if rule == "W2" else ""
+        note = {"W1": "<p>A legitimate unmarked transfer may disappear. A marked test can remain.</p>",
+                "W2": f"<p>{esc(W2_NOTE)} A wallet can test its own integration.</p>",
+                "W3": "<p>One return matches one payment, earliest eligible first. A normal refund can qualify. Split refunds can escape. Doubling 90% tests 180%.</p>",
+                "W4": "<p>A legitimate single-customer seller can fail. One buyer can also use several wallets. Half of three requires at least two whole payments.</p>",
+                "W5": "<p>Metered usage can repeat. Varying amounts can escape. The first and last UTC days are partial.</p>"}.get(rule,"")
+        if rule != "W0" and len(ex) < 5:
+            note += f"<p>Only {len(ex)} of five requested examples available.</p>"
         sections.append(f'<section class="story" id="{rule.lower()}"><h2>{rule}</h2><p>{esc(sentence.format(**t))} '
                         f'<a href="{REPO}/{path}">Code</a>.</p>{note}{moved}{sens}'
                         + (f'<h3>Examples</h3><ol class="hashes">{hashes}</ol>' if hashes else "") + "</section>")
@@ -230,8 +245,7 @@ def method_page(w, run_date, out, root, captured):
     files = [p for p in (out / "waterfall.json", out / "sensitivity.csv", out / "reconcile" / "x402scan.csv") if p.exists()]
     hashes = [[f"<code>out/{esc(p.relative_to(out))}</code>", f"<code>{hashlib.sha256(p.read_bytes()).hexdigest()}</code>"]
               for p in files]
-    buckets = sorted((out / "reconcile").glob("x402scan-buckets-*.json"))
-    rerun = f"python3 -m ground_truth run --buckets out/reconcile/{buckets[-1].name if buckets else '<capture>.json'}"
+    rerun = 'python3 -m ground_truth run --buckets "$CAPTURE" --sha256 "$TRUSTED_SHA256"'
     main = (f'<section class="answer"><div><h1>Method and data</h1></div></section>'
             f'<section class="story"><h2>Pre-registered falsifiers</h2><ol>{falsifiers(root)}</ol></section>'
             f'<section class="story"><h2>Data</h2><ul>'
@@ -239,7 +253,7 @@ def method_page(w, run_date, out, root, captured):
             f'<code>AuthorizationUsed</code> and <code>Transfer</code> logs, the three x402 proxies\' logs, senders and '
             f'receipts.</li>'
             f'<li>Facilitator addresses from Merit-Systems/x402scan at commit <code>{esc(w["x402scan_commit"])}</code>.</li>'
-            f'<li>x402scan\'s 47 bucketed 7-day Base totals from its free page route, captured {captured}.</li>'
+            f'<li>x402scan\'s 47 bucketed 7-day Base totals from its free page route, capture SHA-256 {captured}.</li>'
             f'<li>Published figures as listed in <a href="{REPO}/research/sources.md">research/sources.md</a>.</li></ul>'
             f'</section><section class="story"><h2>Rerun</h2><pre class="code"><code>{esc(rerun)}</code></pre>'
             f'<p>The run reads only public data and needs no key. The rerun checks are recorded in <a href="{REPO}/docs/slices/">docs/slices/</a>.</p>'
@@ -269,19 +283,25 @@ def build(out, site, root=ROOT):
             (site / stale).unlink(missing_ok=True)
         (site / "index.html").write_text(page("Answer", "index.html", "", empty))
         return None
-    run_date = datetime.fromtimestamp(wf.stat().st_mtime, timezone.utc).strftime("%Y-%m-%d")
+    from .integrity import verify, digest
+    manifest = verify(out)
+    run_date = manifest["completed"][:10]
     rendered = sorted((out / "exhibit").glob("*x402-one-pair-landscape-light.png"))
     meta = json.loads((out / "exhibit" / "figure.json").read_text()) if rendered else None
-    (site / FIGURE).unlink(missing_ok=True)
     if rendered:
+        if (meta.get("manifest") != digest(out/"manifest.json") or
+                            meta.get("image") != digest(rendered[-1])):
+            raise ValueError("Exhibit does not match verified run")
         shutil.copyfile(rendered[-1], site / FIGURE)
-    buckets = sorted((out / "reconcile").glob("x402scan-buckets-*.json"))
-    captured = buckets[-1].stem.removeprefix("x402scan-buckets-")[:10] if buckets else "unknown"
-    db = sqlite3.connect(out / "settlements.sqlite")
+    else:
+        (site/FIGURE).unlink(missing_ok=True)
+    captured = manifest["capture_sha256"]
+    db = sqlite3.connect(out / manifest["database"])
     schemes = {k: (n, a) for k, n, a in db.execute("select scheme, count(*), sum(atomic) from payments group by scheme")}
+    db.close()
     examples = {p.stem: read_csv(p) for p in sorted((out / "examples").glob("*.csv"))}
     sensitivity = read_csv(out / "sensitivity.csv")
-    (site / "index.html").write_text(index(w, run_date, meta, captured))
+    (site / "index.html").write_text(index(w, run_date, meta, manifest["capture_date"]))
     (site / "rules.html").write_text(rules_page(w, run_date, schemes, examples, sensitivity))
     (site / "method.html").write_text(method_page(w, run_date, out, root, captured))
     return w

@@ -10,16 +10,28 @@ from .settlements import REASONS
 
 
 def block_at(rpc, ts):
-    """First block with timestamp >= ts, by binary search around a 2-second-block estimate."""
-    ts_of = lambda n: int(rpc.call("eth_getBlockByNumber", [hex(n), False], label=f"block {n}")["timestamp"], 16)
+    """Lower bound on nondecreasing timestamps, including repeated seconds."""
+    def timestamp(n):
+        row = rpc.call("eth_getBlockByNumber", [hex(n), False], label=f"block {n}")
+        if int(row["number"], 16) != n:
+            raise ValueError(f"Unexpected block in response for {n}")
+        return int(row["timestamp"], 16)
+
     head = rpc.call("eth_getBlockByNumber", ["latest", False], cache=False, label="latest block")
-    guess = int(head["number"], 16) - (int(head["timestamp"], 16) - ts) // 2
-    lo, hi = guess - 2000, guess + 2000
-    if not ts_of(lo) < ts <= ts_of(hi):
-        raise RuntimeError(f"block estimate for {ts} is off by more than 2,000 blocks")
+    if ts > int(head["timestamp"], 16):
+        raise ValueError(f"Timestamp {ts} is beyond the chain head")
+    lo, hi = -1, int(head["number"], 16)
+    # Fast path for the registered two-second window, checked on both sides.
+    from .rules import BASE_GENESIS_TS
+    guess = (ts - BASE_GENESIS_TS + 1) // 2
+    if 0 < guess <= hi and timestamp(guess - 1) < ts <= timestamp(guess):
+        return guess
     while hi - lo > 1:
         mid = (lo + hi) // 2
-        lo, hi = (mid, hi) if ts_of(mid) < ts else (lo, mid)
+        if timestamp(mid) < ts:
+            lo = mid
+        else:
+            hi = mid
     return hi
 
 

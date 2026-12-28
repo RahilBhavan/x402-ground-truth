@@ -48,9 +48,11 @@ def logs(rpc, payees, payers, a, b):
     try:
         return rpc.call("eth_getLogs", [{"address": USDC, "fromBlock": hex(a), "toBlock": hex(b),
                                          "topics": [TOPIC_TRANSFER, [pad(x) for x in payees], [pad(x) for x in payers]]}],
-                        label=f"returns {payees[0][:10]}+{len(payees) - 1} {a}-{b}")
-    except RpcError:
-        if b - a < 1_000:
+                        label=f"returns group of {len(payees)} {a}-{b}")
+    except RpcError as exc:
+        size_error = any(t in str(exc).lower() for t in
+                         ("query exceeds max results", "too many results", "query returned more than", "response size exceeded", "result limit"))
+        if exc.status in (403, 429) or not size_error or b - a < 1_000:
             raise
         mid = (a + b) // 2  # a span holding more than the node's result cap: split it
         return logs(rpc, payees, payers, a, mid) + logs(rpc, payees, payers, mid + 1, b)

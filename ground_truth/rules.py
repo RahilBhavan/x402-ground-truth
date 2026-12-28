@@ -32,18 +32,49 @@ def w3(payments, returns, share=DEFAULTS["w3_share"], window=DAY_BLOCKS):
     back = defaultdict(list)
     for r in sorted(returns, key=lambda r: (r["block"], r["log_index"])):
         back[(r["payer"], r["payee"])].append(r)
-    used, removed = set(), []
-    for p in sorted(payments, key=lambda p: (p["block"], p["log_index"], p["tx"])):
-        for r in back.get((p["payee"], p["payer"]), ()):
-            if (r["block"], r["log_index"]) <= (p["block"], p["log_index"]) or key(r) in used:
-                continue
-            if r["block"] > p["block"] + window:
-                break
-            if r["atomic"] >= share * p["atomic"]:
-                used.add(key(r))
-                removed.append(p)
-                break
+    # Within each pair, find the first unused return above the threshold.
+    # A range maximum lets us skip whole intervals of small or used transfers.
+    indexes = {}
+    removed = []
+    for p in sorted(payments, key=lambda r: (r["block"], r["log_index"], r["tx"])):
+        pair = p["payee"], p["payer"]
+        if pair not in back:
+            continue
+        if pair not in indexes:
+            indexes[pair] = ReturnIndex(back[pair])
+        if indexes[pair].consume(p, share, window):
+            removed.append(p)
     return removed
+
+
+class ReturnIndex:
+    def __init__(self, rows):
+        self.times = [(r["block"], r["log_index"]) for r in rows]
+        n = self.size = 1 << (len(rows) - 1).bit_length()
+        self.tree = [-1] * (2*n)
+        self.tree[n:n+len(rows)] = [r["atomic"] for r in rows]
+        for i in range(n-1, 0, -1):
+            self.tree[i] = max(self.tree[i*2], self.tree[i*2+1])
+
+    def consume(self, p, share, window):
+        from bisect import bisect_right
+        start = bisect_right(self.times, (p["block"], p["log_index"]))
+        end = bisect_right(self.times, (p["block"] + window, float("inf")))
+        threshold = share * p["atomic"]
+
+        def take(i, left, right):
+            if self.tree[i] < threshold or right <= start or left >= end:
+                return False
+            if right-left == 1:
+                self.tree[i] = -1
+                return True
+            mid = (left+right)//2
+            if take(2*i, left, mid) or take(2*i+1, mid, right):
+                self.tree[i] = max(self.tree[2*i], self.tree[2*i+1])
+                return True
+            return False
+
+        return take(1, 0, self.size)
 
 
 def w4(payments, min_payments=DEFAULTS["w4_payments"], min_payers=DEFAULTS["w4_payers"]):

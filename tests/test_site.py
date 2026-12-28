@@ -2,6 +2,8 @@ import csv
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
+from ground_truth.integrity import digest
 from pathlib import Path
 
 from ground_truth import results, rules, site, waterfall
@@ -9,7 +11,7 @@ from scripts import check_site
 from tests.fixtures import OTHER, PAYEE, PAYER, ROUTER
 from tests.test_waterfall import db_with
 
-HAVE_BUNDLE = (site.BUNDLE / "scripts" / "render_markup.py").exists()
+
 PAYERS = [PAYER, OTHER, ROUTER, "0x" + "5" * 40]
 
 
@@ -32,19 +34,22 @@ def fixture_out(folder):
         c.writerows(results.sensitivity(pays, []))
     (folder / "exhibit").mkdir()
     (folder / "exhibit" / "022-x402-one-pair-landscape-light.png").write_bytes(b"png")
-    (folder / "exhibit" / "figure.json").write_text(json.dumps({"pair_count": 1, "pair_atomic": 5_000}))
+    (folder/"manifest.json").write_text("synthetic")
+    (folder / "exhibit" / "figure.json").write_text(json.dumps({"pair_count": 1, "pair_atomic": 5_000,
+        "manifest":digest(folder/"manifest.json"), "image":digest(next((folder/"exhibit").glob("*.png")))}))
     (folder / "examples").mkdir()
     (folder / "examples" / "W2.csv").write_text(f"tx,block,atomic\n0x{0:064x},150,5000\n")
     return w
 
 
-@unittest.skipUnless(HAVE_BUNDLE, "needs the rahil-design bundle on this machine")
 class Site(unittest.TestCase):
     def test_pages_carry_the_waterfall_totals_and_no_wallet_address(self):  # AC-12, AC-15
         with tempfile.TemporaryDirectory() as tmp:
             out, folder = Path(tmp) / "out", Path(tmp) / "site"
             out.mkdir()
             w = fixture_out(out)
+            self.enterContext(patch("ground_truth.integrity.verify",return_value=dict(
+                completed="synthetic", capture_date="synthetic", database="settlements.sqlite", capture_sha256="synthetic")))
             site.build(out, folder)
             self.assertEqual(sorted(p.name for p in folder.iterdir()),
                              ["index.html", "method.html", site.FIGURE, "rules.html"])
@@ -59,6 +64,8 @@ class Site(unittest.TestCase):
             out, folder = Path(tmp) / "out", Path(tmp) / "site"
             out.mkdir()
             fixture_out(out)
+            self.enterContext(patch("ground_truth.integrity.verify",return_value=dict(
+                completed="synthetic", capture_date="synthetic", database="settlements.sqlite", capture_sha256="synthetic")))
             site.build(out, folder)
             (folder / "rules.html").write_text((folder / "rules.html").read_text() + PAYEE.upper().replace("0X", "0x"))
             self.assertEqual(check_site.main(out, folder), 1)
