@@ -9,10 +9,12 @@ CHUNK = 300  # blocks per eth_getLogs; ~2,000 AuthorizationUsed logs per chunk, 
 RPC_BATCH = 50  # calls per JSON-RPC batch request
 
 
-def logs(rpc, address, topic0, first, last):
+def logs(rpc, address, topic0, first, last, chunk=CHUNK):
+    if chunk <= 0:
+        raise ValueError("Log block count must be positive")
     out = []
-    for a in range(first, last + 1, CHUNK):
-        b = min(a + CHUNK - 1, last)
+    for a in range(first, last + 1, chunk):
+        b = min(a + chunk - 1, last)
         f = {"address": address, "fromBlock": hex(a), "toBlock": hex(b)}
         if topic0:
             f["topics"] = [topic0]
@@ -27,15 +29,17 @@ def batched(rpc, method, hashes):
     return out
 
 
-def collect(rpc, first, last, facilitators):
-    marker_logs = logs(rpc, USDC, TOPIC_AUTHORIZATION_USED, first, last)
-    proxy_logs = {k: logs(rpc, a, None, first, last) for k, a in PROXIES.items()}
+def collect(rpc, first, last, facilitators, log_blocks=CHUNK):
+    marker_logs = logs(rpc, USDC, TOPIC_AUTHORIZATION_USED, first, last, log_blocks)
+    proxy_logs = {k: logs(rpc, a, None, first, last, log_blocks) for k, a in PROXIES.items()}
     hashes = sorted({l["transactionHash"] for l in marker_logs} |
                     {l["transactionHash"] for v in proxy_logs.values() for l in v})
     sender = {t["hash"]: t["from"].lower() for t in batched(rpc, "eth_getTransactionByHash", hashes)}
     fac_hashes = sorted(h for h in hashes if sender[h] in facilitators)
     receipts = batched(rpc, "eth_getTransactionReceipt", fac_hashes)
-    claim_ids = {l["topics"][1].lower() for l in proxy_logs["batch_settlement"] if l["topics"][0] == TOPIC_BATCH_CLAIMED}
+    # Only facilitator receipts reach classify(). Still count every claim below.
+    claim_ids = {l["topics"][1].lower() for l in proxy_logs["batch_settlement"]
+                 if l["topics"][0] == TOPIC_BATCH_CLAIMED and sender[l["transactionHash"]] in facilitators}
     channels = channel_lookup.lookup(rpc, claim_ids, last)
     rows = {"transfers": [], "w0": [], "payments": [], "removed": []}
     for r in receipts:

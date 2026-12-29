@@ -6,6 +6,7 @@ from pathlib import Path
 from . import capture, census, facilitators, hour, results
 from .returns import NotReady
 from .rpc import Rpc, RpcError
+from .pipeline import CHUNK
 
 
 def main():
@@ -17,6 +18,7 @@ def main():
     h.add_argument("--start", default="2026-10-25T14:00:00Z")
     h.add_argument("--out", default="out/s1")
     h.add_argument("--cache", default="out/cache")
+    h.add_argument("--log-blocks", type=int, default=CHUNK, help="blocks per marker log request")
     h.add_argument("--no-scan", action="store_true", help="skip the block-by-block coverage scan")
     r = sub.add_parser("run", help="census of the complete x402scan buckets, reconciliation, rules W1-W5 and waterfall")
     r.add_argument("--buckets", required=True, help="out/reconcile/x402scan-buckets-*.json")
@@ -24,6 +26,8 @@ def main():
     r.add_argument("--db", default="out/settlements.sqlite")
     r.add_argument("--cache", default="out/cache")
     a = ap.parse_args()
+    if a.cmd == "hour" and a.log_blocks < 1:
+        h.error("--log-blocks must be positive")
     if a.cmd == "run":
         from contextlib import closing
         from scripts.published import preflight
@@ -66,7 +70,7 @@ def main():
         print(f"{path}: {rec['stats']['total_transactions']:,} tx, ${rec['usdc']:,.2f} ({a.days}d, base)")
     else:
         try:
-            result, rows = hour.run(Rpc(cache_dir=Path(a.cache)), a.start, scan=not a.no_scan)
+            result, rows = hour.run(Rpc(cache_dir=Path(a.cache)), a.start, scan=not a.no_scan, log_blocks=a.log_blocks)
         except RpcError as e:
             print(e, file=sys.stderr)
             sys.exit(3)

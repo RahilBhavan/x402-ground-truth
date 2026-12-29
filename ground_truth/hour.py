@@ -5,7 +5,7 @@ import time
 
 from . import coverage, facilitators
 from .constants import DUST_ATOMIC, USDC, X402_CONTRACTS_COMMIT, X402SCAN_COMMIT
-from .pipeline import batched, collect
+from .pipeline import CHUNK, batched, collect
 from .settlements import REASONS
 
 
@@ -54,14 +54,14 @@ def summarize(rows):
     }
 
 
-def run(rpc, start_iso, scan=True):
+def run(rpc, start_iso, scan=True, log_blocks=CHUNK):
     start = calendar.timegm(time.strptime(start_iso, "%Y-%m-%dT%H:%M:%SZ"))
     first, last = block_at(rpc, start), block_at(rpc, start + 3600) - 1
     fac = facilitators.load()
     decimals = int(rpc.call("eth_call", [{"to": USDC, "data": "0x313ce567"}, "latest"], label="USDC decimals()"), 16)
     if decimals != 6:
         raise RuntimeError(f"USDC decimals() returned {decimals}, expected 6")
-    rows, fac_hashes, meta = collect(rpc, first, last, fac)
+    rows, fac_hashes, meta = collect(rpc, first, last, fac, log_blocks)
     result = {"hour_start_utc": start_iso, "first_block": first, "last_block": last,
               "x402scan_commit": X402SCAN_COMMIT, "x402_contracts_commit": X402_CONTRACTS_COMMIT,
               **meta, **summarize(rows),

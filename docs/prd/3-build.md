@@ -104,3 +104,4 @@ Part 3 of the PRD; part 1 is [1-product.md](1-product.md).
 | 2026-10-27 | Slice 2 finding: the keyless node refuses old state and `eth_getLogs` spans over 50,000 blocks. Channels older than 2M blocks stay unknown and are reported. | IN (limit) | 0 criteria |
 | 2026-10-27 | Rahil: use rahil-design instead of the exception-desk look | IN | 0 criteria; plan page rebuilt the same day, no slice moved |
 | 2026-10-27 | Red-team round 1 repair: proxy events, rolling 7-day window, keyless census, hours budget, rule definitions | DRAFT | 30-day window cut to 7 days; site moves to 2026-11-17; AC count unchanged at 17 |
+| 2026-12-29 | Restore AC-5 on keyless nodes with short log ranges. Count all batch claim senders, resolve only channels needed to classify facilitator transactions. No change to the weekly census or acceptance thresholds. | IN (defect) | 0 criteria |
