@@ -10,7 +10,7 @@
 
 This study asks how much of the x402 payment volume on Base survives five named exclusion rules. It covers the 47 complete 3.5-hour buckets of x402scan's 7-day Base series, 2026-10-20 18:00 to 2026-10-27 14:30 UTC, blocks 52,864,927 to 53,161,026. Of a $386,106.22 baseline, $44,690.08 (11.57%) is left. One pair of wallets decides that result.
 
-| Time | Read |
+| Read it in | Start here |
 | --- | --- |
 | 30 seconds | [The research note](https://x402.rahilbhavan.com) with the interactive figure |
 | 3 minutes | [The one-page memo (PDF)](https://www.rahilbhavan.com/research/x402/memo.pdf) |
