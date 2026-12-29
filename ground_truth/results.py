@@ -5,6 +5,7 @@ out/examples/<rule>.csv (5 transaction hashes per rule, AC-8). Return transfers 
 the `returns` table, so a rerun makes no request.
 """
 import csv
+import hashlib
 import json
 
 from . import returns as return_query
@@ -22,25 +23,46 @@ def payments(db):
 def stored_returns(rpc, db, pays):
     db.execute(f"create table if not exists returns ({', '.join(PAYMENT)}, primary key (tx, log_index))")
     db.execute("create table if not exists returns_done (done int)")
-    if not db.execute("select 1 from returns_done").fetchone():
+    bounds = db.execute("select min(first_block), max(last_block) from buckets where done = 1").fetchone()
+    fingerprint = hashlib.sha256(str(bounds).encode())
+    for p in pays:
+        fingerprint.update(json.dumps([p[k] for k in PAYMENT], separators=(",", ":")).encode())
+    db.execute("create table if not exists return_input (digest text)")
+    if db.execute("select 1 from returns_done").fetchone():
+        if db.execute("select digest from return_input").fetchall() != [(fingerprint.hexdigest(),)]:
+            raise ValueError("Return scan does not match payment data")
+    else:
         first, last = db.execute("select min(first_block), max(last_block) from buckets where done = 1").fetchone()
         after_w2 = {(p["payer"], p["payee"]) for p in pays if p["payer"] != p["payee"]}
         pairs = {(a, b) for a, b in after_w2 if not a.startswith("unknown") and not b.startswith("unknown")}
         found = return_query.fetch(rpc, pairs, first, last)
         with db:
+            db.execute("delete from returns")
+            db.execute("insert into return_input values (?)", (fingerprint.hexdigest(),))
             db.executemany(f"insert or replace into returns values ({', '.join('?' * len(PAYMENT))})",
                            [tuple(r[c] for c in PAYMENT) for r in found])
             db.execute("insert into returns_done values (1)")
     return [dict(zip(PAYMENT, r)) for r in db.execute(f"select {', '.join(PAYMENT)} from returns order by tx, log_index")]
 
 
-def sensitivity(pays, rets):
+def sensitivity(pays, rets, baseline=None):
     """Kept USDC with one threshold scaled at a time; the others stay at their defaults."""
+    steps, survivors = baseline if baseline is not None else rules.apply(pays, rets)
+    prefix = [pays]
+    for _, _, removed in steps[:3]:
+        excluded = {rules.key(p) for p in removed}
+        prefix.append([p for p in prefix[-1] if rules.key(p) not in excluded])
     rows = []
     for name, default in rules.DEFAULTS.items():
         row = {"threshold": name, "default": default}
         for f in FACTORS:
-            _, kept = rules.apply(pays, rets, **{name: default * f})
+            kept = survivors
+            if f != 1:
+                start = {"w3_share": 1, "w4_payments": 2, "w4_payers": 2, "w5_burst": 3}[name]
+                kept = prefix[start]
+                for _, _, remove in rules.ORDER[start:]:
+                    gone = {rules.key(p) for p in remove(kept, rets, {**rules.DEFAULTS, name: default*f})}
+                    kept = [p for p in kept if rules.key(p) not in gone]
             row[f"kept_usdc_{f}x"] = round(sum(p["atomic"] for p in kept) / 1e6, 6)
         rows.append(row)
     return rows
@@ -48,7 +70,12 @@ def sensitivity(pays, rets):
 
 def examples(db, steps):
     """5 removed transactions per rule, evenly spaced through the removed rows in (tx, log index) order."""
-    pick = lambda rows: [rows[i * len(rows) // 5] for i in range(5)] if len(rows) >= 5 else rows
+    def pick(rows):
+        distinct = {}
+        for row in rows:
+            distinct.setdefault(row["tx"], row)
+        values = list(distinct.values())
+        return [values[i * len(values) // 5] for i in range(5)] if len(values) >= 5 else values
     w1 = [dict(zip(("tx", "log_index", "block", "atomic", "reason"), r)) for r in
           db.execute("select tx, log_index, block, atomic, reason from removed order by tx, log_index")]
     out = {"W1": pick(w1)}
@@ -67,7 +94,9 @@ def write(db, rpc, out, x402scan_commit, contracts_commit):
     w.update(reconcile=summary, returns_found=len(rets), kept={"count": len(kept), "atomic": kept_atomic},
              thresholds=rules.DEFAULTS)
     (out / "waterfall.json").write_text(json.dumps(w, indent=1, sort_keys=True))
-    sens = sensitivity(pays, rets)
+    from .diagnostics import analyze
+    (out / "diagnostics.json").write_text(json.dumps(analyze(pays, rets, steps), sort_keys=True, indent=2))
+    sens = sensitivity(pays, rets, (steps, kept))
     with (out / "sensitivity.csv").open("w", newline="") as f:
         c = csv.DictWriter(f, fieldnames=list(sens[0]))
         c.writeheader()
@@ -75,7 +104,7 @@ def write(db, rpc, out, x402scan_commit, contracts_commit):
     (out / "examples").mkdir(parents=True, exist_ok=True)
     for rule, rows in examples(db, steps).items():
         with (out / "examples" / f"{rule}.csv").open("w", newline="") as f:
-            c = csv.DictWriter(f, fieldnames=["tx", "block", "atomic"], extrasaction="ignore")
+            c = csv.DictWriter(f, fieldnames=["tx", "log_index", "block", "atomic"], extrasaction="ignore")
             c.writeheader()
             c.writerows(rows)
     return w

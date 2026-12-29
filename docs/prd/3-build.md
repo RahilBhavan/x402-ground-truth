@@ -87,6 +87,11 @@ Part 3 of the PRD; part 1 is [1-product.md](1-product.md).
 
 | Date | Request | Verdict | Cost |
 | --- | --- | --- | --- |
+| 2026-12-28 | Review repair. Require a reviewed input pin before historical execution. Keep the registered comparison explicitly attributed beside the concentration result. | Local review only | No threshold change |
+| 2026-12-28 | Locate hour and bucket boundaries from chain timestamps across changes in block cadence. | Local verification. W3 and daily rules stay restricted to October. | Two header checks on the historical fast path, otherwise logarithmic search. |
+| 2026-12-28 | Audit remediation for S3–S5. Bind runs, enforce missing-data and evidence gates, optimize rule execution and expose diagnostic sensitivities. | Requested, not yet accepted | No change to baseline rules or window. Other windows remain a proposed extension. |
+| 2026-12-28 | Trace the published W0 to W1 steps, concentration and input availability in an offline verification script and research note. | S4 evidence only | No change to thresholds, window or census |
+| 2026-12-28 | Show denominator sensitivity beside the headline in the README. | Documentation only | No change to criteria or rules |
 | 2026-10-28 | Slice 5: the primary figure is a ranked-parts exhibit (`hbars`), not a waterfall bar chain: rahil-design 4.0 has no waterfall form, and the run's finding is one payer-payee pair holding 85% of W1's dollars. Every waterfall step stays in the table under it. | IN (design system) | 0 criteria |
 | 2026-10-27 | First draft from the Proof Desk idea #4 teardown | DRAFT | — |
 | 2026-10-27 | Slice 2 finding: x402scan's 7-day figure is a materialized view over `NOW() - 7 days` at an unpublished refresh time, but its bucketed series uses exact 3.5-hour buckets. The window becomes the 47 complete buckets 2026-10-20 18:00 to 2026-10-27 14:30 UTC, and AC-4 compares per bucket. | IN (method fix) | 0 criteria; no date moved |
@@ -99,3 +104,4 @@ Part 3 of the PRD; part 1 is [1-product.md](1-product.md).
 | 2026-10-27 | Slice 2 finding: the keyless node refuses old state and `eth_getLogs` spans over 50,000 blocks. Channels older than 2M blocks stay unknown and are reported. | IN (limit) | 0 criteria |
 | 2026-10-27 | Rahil: use rahil-design instead of the exception-desk look | IN | 0 criteria; plan page rebuilt the same day, no slice moved |
 | 2026-10-27 | Red-team round 1 repair: proxy events, rolling 7-day window, keyless census, hours budget, rule definitions | DRAFT | 30-day window cut to 7 days; site moves to 2026-11-17; AC count unchanged at 17 |
+| 2026-12-29 | Restore AC-5 on keyless nodes with short log ranges. Count all batch claim senders, resolve only channels needed to classify facilitator transactions. No change to the weekly census or acceptance thresholds. | IN (defect) | 0 criteria |

@@ -66,5 +66,36 @@ class ChannelLookup(unittest.TestCase):
             return channels.lookup(Rpc(fake.url, Path(tmp), pause=0, tries=1), {"0x" + "c9" * 32}, 149_999)
 
 
+class HourReplay(unittest.TestCase):
+    def test_short_log_ranges_cover_every_block_once(self):
+        from unittest.mock import Mock
+        from ground_truth import pipeline
+        rpc = Mock()
+        rpc.call.return_value = []
+        pipeline.logs(rpc, A, None, 20, 40, chunk=10)
+        spans = [c.args[1][0] for c in rpc.call.call_args_list]
+        self.assertEqual([(int(s['fromBlock'], 16), int(s['toBlock'], 16)) for s in spans],
+                         [(20, 29), (30, 39), (40, 40)])
+        with self.assertRaises(ValueError):
+            pipeline.logs(rpc, A, None, 20, 40, chunk=-1)
+
+    def test_only_facilitator_channels_need_history_both_senders_count(self):
+        from unittest.mock import patch
+        from ground_truth import pipeline
+        claims = [{'topics': [pipeline.TOPIC_BATCH_CLAIMED, cid], 'transactionHash': tx}
+                  for tx, cid in [(A, B), (B, C)]]
+        def logs(rpc, address, *args, **kwargs):
+            return claims if address == pipeline.PROXIES['batch_settlement'] else []
+        with patch.object(pipeline, 'logs', logs), patch.object(pipeline, 'batched') as batch, \
+                patch.object(channels, 'lookup', return_value={}) as lookup, \
+                patch.object(pipeline, 'classify', return_value=dict(transfers=[], w0=[], payments=[], removed=[])):
+            batch.side_effect = [[{'hash': A, 'from': PAYER}, {'hash': B, 'from': PAYEE}],
+                                 [{'transactionHash': A}]]
+            _, hashes, meta = pipeline.collect(None, 1, 10, {PAYER.lower(): {}})
+            self.assertEqual(hashes, [A])
+            lookup.assert_called_once_with(None, {B}, 10)
+            self.assertEqual(meta['batch_claims_by_sender'], {'facilitator': 1, 'other': 1})
+
+
 if __name__ == "__main__":
     unittest.main()

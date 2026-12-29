@@ -11,6 +11,7 @@ import bisect
 import calendar
 import os
 import json
+import hashlib
 import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -64,7 +65,7 @@ def shrink_receipt(r):
 def parallel(rpc, method, hashes, shrink):
     chunks = [hashes[i:i + pipeline.RPC_BATCH] for i in range(0, len(hashes), pipeline.RPC_BATCH)]
     with ThreadPoolExecutor(WORKERS) as pool:
-        parts = pool.map(lambda c: rpc.batch([(method, [h]) for h in c], label=f"{method} x{len(c)}", shrink=shrink),
+        parts = pool.map(lambda c: rpc.batch([(method, [h]) for h in c], label=f"{method} x{len(c)}", shrink=shrink, projection=method+"-v1"),
                          chunks)
     return [r for part in parts for r in part]
 
@@ -105,14 +106,15 @@ def unmarked(rpc, first, last, facilitators, known):
         found = pool.map(lambda a: gap_blocks(rpc, a, first - 1, last, start[a], end[a], sorted(known.get(a, ()))), todo)
     blocks = sorted({b for part in found for b in part})
     shrink = lambda b: [shrink_tx(t) for t in b["transactions"] if t["from"].lower() in facilitators]
-    return [{**t, "block": n} for n, part in zip(blocks, parallel_blocks(rpc, blocks, shrink)) for t in part]
+    return [{**t, "block": n} for n, part in zip(blocks, parallel_blocks(rpc, blocks, shrink, facilitators)) for t in part]
 
 
-def parallel_blocks(rpc, blocks, shrink):
+def parallel_blocks(rpc, blocks, shrink, facilitators):
+    projection = "facilitator-senders-v1-" + hashlib.sha256(json.dumps(sorted(facilitators)).encode()).hexdigest()
     chunks = [blocks[i:i + 10] for i in range(0, len(blocks), 10)]
     with ThreadPoolExecutor(WORKERS) as pool:
         parts = pool.map(lambda c: rpc.batch([("eth_getBlockByNumber", [hex(b), True]) for b in c],
-                                             label=f"blocks x{len(c)}", shrink=shrink), chunks)
+                                             label=f"blocks x{len(c)}", shrink=shrink, projection=projection), chunks)
     return [r for part in parts for r in part]
 
 
@@ -143,7 +145,20 @@ def bucket_rows(rpc, first, last, facilitators):
 
 
 def run(rpc, capture, db_path, facilitators, log=print):
+    from .integrity import code_hash
+    capture_bytes = Path(capture).read_bytes()
+    identity = hashlib.sha256(capture_bytes + json.dumps(facilitators, sort_keys=True).encode()
+                              + code_hash().encode()).hexdigest()
     db = sqlite3.connect(db_path)
+    tables = {r[0] for r in db.execute("select name from sqlite_master where type='table'")}
+    if tables and ("run_identity" not in tables or
+                   db.execute("select digest from run_identity").fetchall() != [(identity,)]):
+        db.close()
+        raise ValueError("Incompatible capture, registry or code. Use a clean output directory.")
+    if not tables:
+        with db:
+            db.execute("create table run_identity (digest text primary key)")
+            db.execute("insert into run_identity values (?)", (identity,))
     db.executescript(SCHEMA)
     for b in complete_buckets(capture):
         start = iso(b["start"])

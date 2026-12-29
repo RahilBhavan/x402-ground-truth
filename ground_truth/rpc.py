@@ -5,6 +5,7 @@ The default backoff (4, 8, 16, 32 s) rides out publicnode's HTTP 429 bursts duri
 """
 import hashlib
 import itertools
+import tempfile
 import json
 import os
 import time
@@ -42,13 +43,21 @@ class Rpc:
         with urllib.request.urlopen(req, timeout=60) as r:
             return json.loads(r.read())
 
-    def batch(self, calls, cache=True, label="", shrink=None):
+    def batch(self, calls, cache=True, label="", shrink=None, projection=None):
         """calls: list of (method, params). Results in order. A cached request is never sent again.
         shrink(result) keeps only the fields a caller needs, before caching, so a 7-day cache stays small."""
-        key = hashlib.sha256(json.dumps(calls, sort_keys=True).encode()).hexdigest()
+        # Anonymous projections may depend on arbitrary closure state.
+        cache = cache and (shrink is None or projection is not None)
+        identity = ["base-8453-v2", self.urls, projection, calls]
+        key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         path = self.cache_dir / f"{key}.json"
         if cache and path.exists():
-            return json.loads(path.read_text())
+            try:
+                saved = json.loads(path.read_text())
+                if isinstance(saved, list) and len(saved) == len(calls) and None not in saved:
+                    return saved
+            except json.JSONDecodeError:
+                pass
         payload = [{"jsonrpc": "2.0", "id": i, "method": m, "params": p} for i, (m, p) in enumerate(calls)]
         last = "no response"
         for attempt in range(self.tries):
@@ -58,12 +67,14 @@ class Rpc:
                 byid = {o.get("id"): o for o in out}
                 errors = [o["error"] for o in out if "error" in o]
                 errors += [f"null result for call {i}" for i in range(len(calls)) if i in byid and byid[i].get("result", 0) is None]
-                if not errors and len(byid) == len(calls):
+                if not errors and set(byid) == set(range(len(calls))) and all("result" in o for o in out):
                     results = [byid[i]["result"] for i in range(len(calls))]
                     if shrink:
                         results = [shrink(r) for r in results]
                     if cache:
-                        path.write_text(json.dumps(results))
+                        with tempfile.NamedTemporaryFile(mode="w", dir=self.cache_dir, delete=False) as tmp:
+                            json.dump(results, tmp)
+                        os.replace(tmp.name, path)
                     return results
                 last = errors[0] if errors else "missing ids in batch response"
             except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ConnectionError) as e:
