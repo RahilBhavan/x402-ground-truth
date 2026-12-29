@@ -95,6 +95,10 @@ def publish(db, rpc, db_path, capture, pin):
 
 def verify(out):
     m = json.loads((out/"manifest.json").read_text())
+    # A copied result, or one whose capture approval was withdrawn, is not a release.
+    approved = REVIEWED_CAPTURES.get(m.get("capture_sha256"))
+    if approved is None or approved != m.get("capture_date"):
+        raise ValueError("No independently reviewed capture matches this result")
     required = {"waterfall.json","sensitivity.csv","reconcile/x402scan.csv", "diagnostics.json",
                 *(f"examples/W{i}.csv" for i in range(1,6))}
     if not required <= m["files"].keys() or code_hash() != m["code_sha256"]:

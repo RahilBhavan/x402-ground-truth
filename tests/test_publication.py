@@ -53,6 +53,16 @@ class Publication(unittest.TestCase):
         self.assertEqual(e.exception.code,2)
         self.rpc.call.assert_not_called()
 
+    def test_readers_reject_withdrawn_or_redated_approval(self):
+        self.invoke()
+        integrity.verify(self.out)
+        for approvals in ({}, {self.pin: "another date"}):
+            with patch.dict(integrity.REVIEWED_CAPTURES, approvals, clear=True):
+                with self.assertRaisesRegex(ValueError, "independently reviewed"):
+                    integrity.verify(self.out)
+                with self.assertRaisesRegex(ValueError, "independently reviewed"):
+                    site.build(self.out, self.root/"site")
+
     def test_wrong_digest_fails_before_network(self):
         self.pin = "bad"
         with self.assertRaises(SystemExit) as e:
